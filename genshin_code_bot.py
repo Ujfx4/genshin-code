@@ -77,12 +77,10 @@ def main():
         print("no new codes")
         return
 
-    lines = ["**新しい原神の交換コード**"]
+    lines = ["**新しい原神の交換コード**（タップで入力済みページへ）"]
     for code, title in fresh:
         suffix = f" ({title})" if title else ""
-        lines.append(f"`{code}`{suffix}")
-    lines.append("")
-    lines.append(f"受け取りはこちら: <{GIFT}>")
+        lines.append(f"[{code}]({GIFT}?code={code}){suffix}")
     post("\n".join(lines))
 
     for code, _ in fresh:
