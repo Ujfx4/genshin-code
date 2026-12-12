@@ -15,6 +15,33 @@ GIFT = "https://genshin.hoyoverse.com/ja/gift"
 # 国際服のコードは英数字8〜20桁。中国服の中国語コードはここで落ちる。
 CODE_RE = re.compile(r"[A-Za-z0-9]{8,20}")
 
+# 報酬内容は中国語で来るので、よく出るものだけ日本語に寄せる
+CONTENT_JA = {
+    "精锻用魔矿": "仕上げ用魔鉱",
+    "精锻用良矿": "仕上げ用良鉱",
+    "大英雄的经验": "大英雄の経験",
+    "冒险家的经验": "冒険家の経験",
+    "流浪者的经验": "流浪者の経験",
+    "摩拉": "モラ",
+    "脆弱树脂": "脆弱樹脂",
+    "原粹树脂": "天然樹脂",
+    "幸运币": "ラッキーメダル",
+}
+
+
+def content_ja(text):
+    """「原石*100 精锻用魔矿*10」→「原石100個、仕上げ用魔鉱10個」"""
+    items = []
+    for part in text.split():
+        m = re.fullmatch(r"(.+?)\*(\d+)", part)
+        if m:
+            name = CONTENT_JA.get(m.group(1), m.group(1))
+            unit = "" if name == "モラ" else "個"
+            items.append(f"{name}{m.group(2)}{unit}")
+        elif part:
+            items.append(CONTENT_JA.get(part, part))
+    return "、".join(items)
+
 
 def get_json(url):
     req = urllib.request.Request(url, headers={"User-Agent": "genshin-code-bot/1.0"})
@@ -63,27 +90,36 @@ def main():
         if valid and valid < today:
             continue  # 期限切れは無視
 
-        for code in item.get("codes", []):
-            code = code.strip()
+        codes = [c.strip() for c in item.get("codes", [])]
+        # 報酬内容は「コード1の分 + コード2の分 + ...」の形で来ることが多い
+        parts = [p.strip() for p in (item.get("content") or "").split("+")]
+        paired = parts if len(parts) == len(codes) else [""] * len(codes)
+
+        for code, reward in zip(codes, paired):
             if not CODE_RE.fullmatch(code):
                 continue  # 中国服のコードを除外
             key = code.lower()
             if key in seen or key in pending:
                 continue
             pending.add(key)
-            fresh.append((code, item.get("title", "")))
+            fresh.append((code, content_ja(reward), valid))
 
     if not fresh:
         print("no new codes")
         return
 
     lines = ["**新しい原神の交換コード**（タップで入力済みページへ）"]
-    for code, title in fresh:
-        suffix = f" ({title})" if title else ""
-        lines.append(f"[{code}]({GIFT}?code={code}){suffix}")
+    for code, reward, valid in fresh:
+        link = f"[{code}]({GIFT}?code={code})"
+        lines.append(f"**{reward}** {link}" if reward else link)
+        if valid:
+            y, m, d = valid.split("-")
+            lines.append(f"-# 期限：{int(m)}月{int(d)}日まで")
+        else:
+            lines.append("-# 期限：不明")
     post("\n".join(lines))
 
-    for code, _ in fresh:
+    for code, _, _ in fresh:
         seen.add(code.lower())
     save_seen(seen)
     print(f"posted {len(fresh)} codes")
