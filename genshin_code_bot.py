@@ -224,7 +224,7 @@ def main():
         print("no new codes")
         return
 
-    lines = ["## 原神の交換コードが更新されたよ！", "**新しいコード:**"]
+    lines = []
     for code, reward, valid, group, source in fresh:
         # URLを<>で囲むとリンクの埋め込みプレビューが出ない
         link = f"[{code}](<{GIFT}?code={code}>)"
