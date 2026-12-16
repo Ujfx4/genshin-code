@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""原神の新しい交換コードをDiscord Webhookに投稿する。外部パッケージ不要。"""
+"""原神の新しい交換コードをDiscord Webhookに投稿する。外部パッケージ不要。
+
+情報源は2つ:
+- babalae/genshin-redeem-code の codes.json（予告番組コード中心、中国語）
+- 原神Wiki（Fandom）Promotional Code の Active Codes 一覧（英語、幅広い）
+"""
 import json
 import os
 import re
@@ -8,14 +13,19 @@ import urllib.request
 from datetime import datetime, timezone
 
 FEED = "https://raw.githubusercontent.com/babalae/genshin-redeem-code/main/codes.json"
+WIKI = (
+    "https://genshin-impact.fandom.com/api.php?action=parse"
+    "&page=Promotional_Code&prop=wikitext&format=json"
+)
 WEBHOOK = os.environ.get("DISCORD_WEBHOOK_URL", "").strip()
 STATE = "seen.json"
 GIFT = "https://genshin.hoyoverse.com/ja/gift"
 
 # 国際服のコードは英数字8〜20桁。中国服の中国語コードはここで落ちる。
 CODE_RE = re.compile(r"[A-Za-z0-9]{8,20}")
+DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
-# 報酬内容は中国語で来るので、よく出るものだけ日本語に寄せる
+# 報酬名を日本語に寄せる（中国語・英語の両方）
 CONTENT_JA = {
     "精锻用魔矿": "仕上げ用魔鉱",
     "精锻用良矿": "仕上げ用良鉱",
@@ -26,27 +36,96 @@ CONTENT_JA = {
     "脆弱树脂": "脆弱樹脂",
     "原粹树脂": "天然樹脂",
     "幸运币": "ラッキーメダル",
+    "Primogem": "原石",
+    "Primogems": "原石",
+    "Mora": "モラ",
+    "Hero's Wit": "大英雄の経験",
+    "Adventurer's Experience": "冒険家の経験",
+    "Wanderer's Advice": "流浪者の経験",
+    "Mystic Enhancement Ore": "仕上げ用魔鉱",
+    "Fine Enhancement Ore": "仕上げ用良鉱",
+    "Fragile Resin": "脆弱樹脂",
+    "Original Resin": "天然樹脂",
+    "Geode of Replication": "Geodes of Replication",
 }
 
 
+def reward_ja(items):
+    """[("原石", "100"), ...] → 「原石100個、...」"""
+    out = []
+    for name, num in items:
+        ja = CONTENT_JA.get(name, name)
+        unit = "" if ja == "モラ" else "個"
+        out.append(f"{ja}{num}{unit}" if num else ja)
+    return "、".join(out)
+
+
 def content_ja(text):
-    """「原石*100 精锻用魔矿*10」→「原石100個、仕上げ用魔鉱10個」"""
+    """フィード形式「原石*100 精锻用魔矿*10」を日本語の報酬表記へ"""
     items = []
     for part in text.split():
         m = re.fullmatch(r"(.+?)\*(\d+)", part)
         if m:
-            name = CONTENT_JA.get(m.group(1), m.group(1))
-            unit = "" if name == "モラ" else "個"
-            items.append(f"{name}{m.group(2)}{unit}")
+            items.append((m.group(1), m.group(2)))
         elif part:
-            items.append(CONTENT_JA.get(part, part))
-    return "、".join(items)
+            items.append((part, ""))
+    return reward_ja(items)
 
 
 def get_json(url):
     req = urllib.request.Request(url, headers={"User-Agent": "genshin-code-bot/1.0"})
     with urllib.request.urlopen(req, timeout=20) as r:
         return json.loads(r.read().decode("utf-8"))
+
+
+def feed_candidates():
+    """(code, 報酬, 期限YYYY-MM-DD or '', 一緒に既読にするコード群) の一覧"""
+    out = []
+    for item in get_json(FEED):
+        valid = (item.get("valid") or "").strip()
+        if not DATE_RE.fullmatch(valid):
+            valid = ""
+        codes = [c.strip() for c in item.get("codes", [])]
+        # 報酬内容は「コード1の分 + コード2の分 + ...」の形で来ることが多い
+        parts = [p.strip() for p in (item.get("content") or "").split("+")]
+        paired = parts if len(parts) == len(codes) else [""] * len(codes)
+        for code, reward in zip(codes, paired):
+            if CODE_RE.fullmatch(code):
+                out.append((code, content_ja(reward), valid, [code]))
+    return out
+
+
+def wiki_candidates():
+    """原神Wikiの Active Codes 一覧を解析する"""
+    text = get_json(WIKI)["parse"]["wikitext"]["*"]
+    start = text.find("==Active Codes==")
+    if start < 0:
+        return []
+    end = text.find("\n==", start + 10)
+    section = re.sub(r"<!--.*?-->", "", text[start:end], flags=re.S)
+
+    out = []
+    for block in section.split("{{Code Row")[1:]:
+        parts = [p.strip() for p in block.split("|")]
+        if len(parts) < 6:
+            continue
+        codes = [c.strip() for c in parts[1].split(";") if c.strip()]
+        server = parts[2]
+        if server not in ("G", "A"):
+            continue  # 中国服専用などは除外
+        items = []
+        for part in parts[3].split(";"):
+            m = re.fullmatch(r"(.+?)\*(\d+)", part.strip())
+            if m:
+                items.append((m.group(1).strip(), m.group(2)))
+        m = DATE_RE.search(parts[5])
+        valid = m.group(0) if m else ""
+        # セミコロン区切りのコード群はどれか1つしか使えないので先頭だけ投稿し、
+        # 残りも既読にして後から別々に投稿されないようにする
+        codes = [c for c in codes if CODE_RE.fullmatch(c)]
+        if codes:
+            out.append((codes[0], reward_ja(items), valid, codes))
+    return out
 
 
 def post(content):
@@ -82,35 +161,36 @@ def main():
     seen = load_seen()
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
 
+    # 2つの情報源を統合（同じコードは期限が分かる方を優先）
+    merged = {}
+    for source in (feed_candidates, wiki_candidates):
+        try:
+            candidates = source()
+        except Exception as e:  # 片方が落ちてももう片方で続行
+            print(f"{source.__name__} failed: {e}")
+            continue
+        for code, reward, valid, group in candidates:
+            key = code.lower()
+            if key in merged:
+                old = merged[key]
+                merged[key] = (old[0], old[1] or reward, old[2] or valid, old[3])
+            else:
+                merged[key] = (code, reward, valid, group)
 
     fresh = []
-    pending = set()
-
-    for item in get_json(FEED):
-        valid = (item.get("valid") or "").strip()
+    for code, reward, valid, group in merged.values():
         if valid and valid < today:
             continue  # 期限切れは無視
-
-        codes = [c.strip() for c in item.get("codes", [])]
-        # 報酬内容は「コード1の分 + コード2の分 + ...」の形で来ることが多い
-        parts = [p.strip() for p in (item.get("content") or "").split("+")]
-        paired = parts if len(parts) == len(codes) else [""] * len(codes)
-
-        for code, reward in zip(codes, paired):
-            if not CODE_RE.fullmatch(code):
-                continue  # 中国服のコードを除外
-            key = code.lower()
-            if key in seen or key in pending:
-                continue
-            pending.add(key)
-            fresh.append((code, content_ja(reward), valid))
+        if code.lower() in seen:
+            continue
+        fresh.append((code, reward, valid, group))
 
     if not fresh:
         print("no new codes")
         return
 
     lines = ["**新しい原神の交換コード**（タップで入力済みページへ）"]
-    for code, reward, valid in fresh:
+    for code, reward, valid, group in fresh:
         link = f"[{code}]({GIFT}?code={code})"
         lines.append(f"**{reward}** {link}" if reward else link)
         if valid:
@@ -120,8 +200,9 @@ def main():
             lines.append("-# 期限：不明")
     post("\n".join(lines))
 
-    for code, _, _ in fresh:
-        seen.add(code.lower())
+    for code, reward, valid, group in fresh:
+        for c in group:
+            seen.add(c.lower())
     save_seen(seen)
     print(f"posted {len(fresh)} codes")
 
