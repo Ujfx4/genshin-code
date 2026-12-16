@@ -221,7 +221,8 @@ def main():
 
     lines = ["**新しい原神の交換コード**（タップで入力済みページへ）"]
     for code, reward, valid, group in fresh:
-        link = f"[{code}]({GIFT}?code={code})"
+        # URLを<>で囲むとリンクの埋め込みプレビューが出ない
+        link = f"[{code}](<{GIFT}?code={code}>)"
         lines.append(f"**{reward}** {link}" if reward else link)
         if valid:
             y, m, d = valid.split("-")
