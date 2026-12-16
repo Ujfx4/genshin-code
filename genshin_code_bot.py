@@ -82,6 +82,43 @@ def main():
     seen = load_seen()
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
 
+    # 一回だけのテスト投稿（2026-12-16）。seen.jsonに印が残るので繰り返さない。
+    if "test-post-20261216" not in seen:
+        lines = ["【テスト投稿】既存の交換コードの確認です（下記は期限切れ）"]
+        feed = get_json(FEED)
+        # 報酬がコードごとに分かれている項目（中国服側）から報酬だけ借りる
+        reward_pool = []
+        for item in feed:
+            codes = item.get("codes", [])
+            parts = [p.strip() for p in (item.get("content") or "").split("+")]
+            if len(parts) == len(codes) and parts:
+                reward_pool = parts
+        for item in feed:
+            codes = [c.strip() for c in item.get("codes", [])]
+            parts = [p.strip() for p in (item.get("content") or "").split("+")]
+            if len(parts) == len(codes):
+                paired = parts
+            elif len(reward_pool) == len(codes):
+                paired = reward_pool
+            else:
+                paired = [""] * len(codes)
+            valid = (item.get("valid") or "").strip()
+            for code, reward in zip(codes, paired):
+                if not CODE_RE.fullmatch(code):
+                    continue
+                link = f"[{code}]({GIFT}?code={code})"
+                ja = content_ja(reward)
+                lines.append(f"**{ja}** {link}" if ja else link)
+                if valid:
+                    y, m, d = valid.split("-")
+                    lines.append(f"-# 期限：{int(m)}月{int(d)}日まで")
+                else:
+                    lines.append("-# 期限：不明")
+        post("\n".join(lines))
+        seen.add("test-post-20261216")
+        save_seen(seen)
+        print("test posted")
+
     fresh = []
     pending = set()
 
