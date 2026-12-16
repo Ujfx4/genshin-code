@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """原神の新しい交換コードをDiscord Webhookに投稿する。外部パッケージ不要。
 
-情報源は2つ:
+情報源は3つ。毎回全部確認し、先に載った所から投稿する。投稿済みは
+seen.json で管理するので、後から他の情報源に載っても二重投稿しない。
 - babalae/genshin-redeem-code の codes.json（予告番組コード中心、中国語）
 - 原神Wiki（Fandom）Promotional Code の Active Codes 一覧（英語、幅広い）
+- Game8「最新交換コード一覧」（日本語、更新が早い。報酬の個数は載っていない）
 """
 import json
 import os
@@ -17,6 +19,7 @@ WIKI = (
     "https://genshin-impact.fandom.com/api.php?action=parse"
     "&page=Promotional_Code&prop=wikitext&format=json"
 )
+GAME8 = "https://game8.jp/genshin/356868"
 WEBHOOK = os.environ.get("DISCORD_WEBHOOK_URL", "").strip()
 STATE = "seen.json"
 GIFT = "https://genshin.hoyoverse.com/ja/gift"
@@ -128,6 +131,33 @@ def wiki_candidates():
     return out
 
 
+def game8_candidates():
+    """Game8のコード一覧表を解析する（報酬は品名のみ、期限は不明扱い）"""
+    req = urllib.request.Request(
+        GAME8, headers={"User-Agent": "Mozilla/5.0 (genshin-code-bot/1.0)"}
+    )
+    with urllib.request.urlopen(req, timeout=20) as r:
+        html = r.read().decode("utf-8", errors="ignore")
+
+    out = []
+    for row in re.findall(r"<tr>(.*?)</tr>", html, flags=re.S):
+        m = re.search(r'a-clipboard__textInput" value="([^"]+)"', row)
+        if not m or "記載日" not in row:
+            continue  # 無期限コード表（GENSHINGIFT等）は対象外
+        code = m.group(1).strip()
+        if not CODE_RE.fullmatch(code):
+            continue
+        cells = re.findall(r"<td[^>]*>(.*?)</td>", row, flags=re.S)
+        names = []
+        if len(cells) > 1:
+            for div in re.findall(r'<div class="align">(.*?)</div>', cells[1], flags=re.S):
+                name = re.sub(r"<[^>]+>", "", div).strip()
+                if name:
+                    names.append(name)
+        out.append((code, "、".join(names), "", [code]))
+    return out
+
+
 def post(content):
     payload = json.dumps(
         {"content": content[:1900], "allowed_mentions": {"parse": []}, "flags": 4096}
@@ -161,9 +191,9 @@ def main():
     seen = load_seen()
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
 
-    # 2つの情報源を統合（同じコードは期限が分かる方を優先）
+    # 情報源を統合（同じコードは報酬・期限が分かる方を優先）
     merged = {}
-    for source in (feed_candidates, wiki_candidates):
+    for source in (feed_candidates, wiki_candidates, game8_candidates):
         try:
             candidates = source()
         except Exception as e:  # 片方が落ちてももう片方で続行
