@@ -163,10 +163,8 @@ def game8_candidates():
     return out
 
 
-def post(content):
-    payload = json.dumps(
-        {"content": content[:1900], "allowed_mentions": {"parse": []}, "flags": 4096}
-    ).encode("utf-8")
+def post(payload_dict):
+    payload = json.dumps(payload_dict).encode("utf-8")
     req = urllib.request.Request(
         WEBHOOK,
         data=payload,
@@ -224,16 +222,17 @@ def main():
         print("no new codes")
         return
 
+    # Embed形式: コードはインラインコード、報酬が受け取りリンクになる
     lines = []
     for code, reward, valid, group, source in fresh:
-        # URLを<>で囲むとリンクの埋め込みプレビューが出ない
-        link = f"[{code}](<{GIFT}?code={code}>)"
-        lines.append(f"- **{reward}** {link}" if reward else f"- {link}")
+        lines.append(f"`{code}`")
+        label = reward or "コードを受け取る"
+        lines.append(f"[{label}](<{GIFT}?code={code}>)")
         if valid:
             y, m, d = valid.split("-")
-            lines.append(f"  -# 期限：{int(m)}月{int(d)}日まで")
+            lines.append(f"-# 期限：{int(m)}月{int(d)}日まで")
         else:
-            lines.append("  -# 期限：不明")
+            lines.append("-# 期限：不明")
     lines.append("")
     lines.append(f"[受け取りページ](<{GIFT}>)")
     used = []
@@ -243,7 +242,12 @@ def main():
     src_text = "、".join(f"[{SOURCES[s][0]}](<{SOURCES[s][1]}>)" for s in used)
     now = int(datetime.now(timezone.utc).timestamp())
     lines.append(f"-# 出典：{src_text} ・ <t:{now}:R>に確認")
-    post("\n".join(lines))
+    embed = {
+        "title": "原神",
+        "description": "\n".join(lines)[:4000],
+        "color": 0x3B82F6,
+    }
+    post({"embeds": [embed], "allowed_mentions": {"parse": []}})
 
     for code, reward, valid, group, source in fresh:
         for c in group:
