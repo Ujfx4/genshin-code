@@ -222,12 +222,12 @@ def main():
         print("no new codes")
         return
 
-    # Embed形式: コードはインラインコード、報酬が受け取りリンクになる
+    # Embed形式: コードが受け取りリンク、報酬は太文字
     lines = []
     for code, reward, valid, group, source in fresh:
-        lines.append(f"`{code}`")
-        label = reward or "コードを受け取る"
-        lines.append(f"[{label}](<{GIFT}?code={code}>)")
+        lines.append(f"[`{code}`](<{GIFT}?code={code}>)")
+        if reward:
+            lines.append(f"**{reward}**")
         if valid:
             y, m, d = valid.split("-")
             lines.append(f"-# 期限：{int(m)}月{int(d)}日まで")
