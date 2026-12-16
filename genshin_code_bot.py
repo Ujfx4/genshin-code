@@ -247,7 +247,11 @@ def main():
         "description": "\n".join(lines)[:4000],
         "color": 0xB29DD8,
     }
-    post({"embeds": [embed], "allowed_mentions": {"parse": []}})
+    post({
+        "content": "<@&1582673231465283645>",
+        "embeds": [embed],
+        "allowed_mentions": {"roles": ["1582673231465283645"]},
+    })
 
     for code, reward, valid, group, source in fresh:
         for c in group:
