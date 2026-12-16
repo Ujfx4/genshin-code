@@ -20,6 +20,11 @@ WIKI = (
     "&page=Promotional_Code&prop=wikitext&format=json"
 )
 GAME8 = "https://game8.jp/genshin/356868"
+SOURCES = {
+    "feed": ("コードフィード", "https://github.com/babalae/genshin-redeem-code"),
+    "wiki": ("原神Wiki", "https://genshin-impact.fandom.com/wiki/Promotional_Code"),
+    "game8": ("Game8", GAME8),
+}
 WEBHOOK = os.environ.get("DISCORD_WEBHOOK_URL", "").strip()
 STATE = "seen.json"
 GIFT = "https://genshin.hoyoverse.com/ja/gift"
@@ -94,7 +99,7 @@ def feed_candidates():
         paired = parts if len(parts) == len(codes) else [""] * len(codes)
         for code, reward in zip(codes, paired):
             if CODE_RE.fullmatch(code):
-                out.append((code, content_ja(reward), valid, [code]))
+                out.append((code, content_ja(reward), valid, [code], "feed"))
     return out
 
 
@@ -127,7 +132,7 @@ def wiki_candidates():
         # 残りも既読にして後から別々に投稿されないようにする
         codes = [c for c in codes if CODE_RE.fullmatch(c)]
         if codes:
-            out.append((codes[0], reward_ja(items), valid, codes))
+            out.append((codes[0], reward_ja(items), valid, codes, "wiki"))
     return out
 
 
@@ -154,7 +159,7 @@ def game8_candidates():
                 name = re.sub(r"<[^>]+>", "", div).strip()
                 if name:
                     names.append(name)
-        out.append((code, "、".join(names), "", [code]))
+        out.append((code, "、".join(names), "", [code], "game8"))
     return out
 
 
@@ -199,39 +204,48 @@ def main():
         except Exception as e:  # 片方が落ちてももう片方で続行
             print(f"{source.__name__} failed: {e}")
             continue
-        for code, reward, valid, group in candidates:
+        for code, reward, valid, group, source in candidates:
             key = code.lower()
             if key in merged:
                 old = merged[key]
-                merged[key] = (old[0], old[1] or reward, old[2] or valid, old[3])
+                merged[key] = (old[0], old[1] or reward, old[2] or valid, old[3], old[4])
             else:
-                merged[key] = (code, reward, valid, group)
+                merged[key] = (code, reward, valid, group, source)
 
     fresh = []
-    for code, reward, valid, group in merged.values():
+    for code, reward, valid, group, source in merged.values():
         if valid and valid < today:
             continue  # 期限切れは無視
         if code.lower() in seen:
             continue
-        fresh.append((code, reward, valid, group))
+        fresh.append((code, reward, valid, group, source))
 
     if not fresh:
         print("no new codes")
         return
 
-    lines = ["**新しい原神の交換コード**（タップで入力済みページへ）"]
-    for code, reward, valid, group in fresh:
+    lines = ["## 原神の交換コードが更新されたよ！", "**新しいコード:**"]
+    for code, reward, valid, group, source in fresh:
         # URLを<>で囲むとリンクの埋め込みプレビューが出ない
         link = f"[{code}](<{GIFT}?code={code}>)"
-        lines.append(f"**{reward}** {link}" if reward else link)
+        lines.append(f"- **{reward}** {link}" if reward else f"- {link}")
         if valid:
             y, m, d = valid.split("-")
-            lines.append(f"-# 期限：{int(m)}月{int(d)}日まで")
+            lines.append(f"  -# 期限：{int(m)}月{int(d)}日まで")
         else:
-            lines.append("-# 期限：不明")
+            lines.append("  -# 期限：不明")
+    lines.append("")
+    lines.append(f"[受け取りページ](<{GIFT}>)")
+    used = []
+    for *_, source in fresh:
+        if source not in used:
+            used.append(source)
+    src_text = "、".join(f"[{SOURCES[s][0]}](<{SOURCES[s][1]}>)" for s in used)
+    now = int(datetime.now(timezone.utc).timestamp())
+    lines.append(f"-# 出典：{src_text} ・ <t:{now}:R>に確認")
     post("\n".join(lines))
 
-    for code, reward, valid, group in fresh:
+    for code, reward, valid, group, source in fresh:
         for c in group:
             seen.add(c.lower())
     save_seen(seen)
