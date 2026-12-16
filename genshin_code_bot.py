@@ -245,7 +245,7 @@ def main():
     embed = {
         "title": "原神",
         "description": "\n".join(lines)[:4000],
-        "color": 0x3B82F6,
+        "color": 0xB29DD8,
     }
     post({"embeds": [embed], "allowed_mentions": {"parse": []}})
 
