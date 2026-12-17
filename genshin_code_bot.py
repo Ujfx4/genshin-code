@@ -27,6 +27,10 @@ SOURCES = {
     "game8": ("Game8", GAME8),
 }
 WEBHOOK = os.environ.get("DISCORD_WEBHOOK_URL", "").strip()
+# 別サーバー用（任意）。未設定なら投稿先は1つだけ。
+WEBHOOK_2 = os.environ.get("DISCORD_WEBHOOK_URL_2", "").strip()
+ROLE_ID = "1582673231465283645"
+ROLE_ID_2 = "1582905975302660186"  # 別サーバー側のメンション先。空ならメンションなし
 STATE = "seen.json"
 REMOTE_SEEN = "https://raw.githubusercontent.com/Ujfx4/genshin-code/main/seen.json"
 GIFT = "https://genshin.hoyoverse.com/ja/gift"
@@ -165,10 +169,10 @@ def game8_candidates():
     return out
 
 
-def post(payload_dict):
+def post(webhook, payload_dict):
     payload = json.dumps(payload_dict).encode("utf-8")
     req = urllib.request.Request(
-        WEBHOOK,
+        webhook,
         data=payload,
         headers={"Content-Type": "application/json", "User-Agent": "genshin-code-bot/1.0"},
     )
@@ -288,11 +292,24 @@ def main():
         "description": "\n".join(lines)[:4000],
         "color": 0xB29DD8,
     }
-    post({
-        "content": "<@&1582673231465283645>",
-        "embeds": [embed],
-        "allowed_mentions": {"roles": ["1582673231465283645"]},
-    })
+    # 投稿先ごとにメンション先が違う。片方が失敗してももう片方は送り、
+    # seen は記録する（失敗側への再送で成功側に二重投稿しないため）。
+    destinations = [(WEBHOOK, ROLE_ID)]
+    if WEBHOOK_2:
+        destinations.append((WEBHOOK_2, ROLE_ID_2))
+    posted = 0
+    for webhook, role_id in destinations:
+        payload = {"embeds": [embed], "allowed_mentions": {"roles": []}}
+        if role_id:
+            payload["content"] = f"<@&{role_id}>"
+            payload["allowed_mentions"] = {"roles": [role_id]}
+        try:
+            post(webhook, payload)
+            posted += 1
+        except Exception as e:
+            print(f"post failed for one destination: {e}")
+    if not posted:
+        sys.exit("all Discord posts failed")
 
     for code, reward, valid, group, source in fresh:
         for c in group:
